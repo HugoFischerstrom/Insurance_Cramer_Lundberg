@@ -1,0 +1,790 @@
+\documentclass[11pt,a4paper]{article}
+
+% ---------------------------------------------------------------------------
+% Packages
+% ---------------------------------------------------------------------------
+\usepackage[T1]{fontenc}
+\usepackage[sc]{mathpazo}
+\linespread{1.06}
+\usepackage[margin=2.6cm]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,mathtools,bm}
+\usepackage{graphicx}
+\graphicspath{{../figures/}}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=4pt}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf,width=0.92\linewidth}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,decorations.pathreplacing,calc}
+\usepackage{tcolorbox}
+\tcbuselibrary{breakable}
+\usepackage{fancyhdr}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\definecolor{inkblue}{HTML}{257DE0}
+\definecolor{inkorange}{HTML}{F47230}
+\definecolor{inkaqua}{HTML}{00B894}
+\definecolor{inkred}{HTML}{DC3C3D}
+\definecolor{boxbg}{HTML}{F3F7FD}
+\definecolor{keybg}{HTML}{FFF6EE}
+
+% Plain-language box for insurance concepts
+\newtcolorbox{plain}[1]{colback=boxbg,colframe=inkblue!70!black,
+  boxrule=0.5pt,arc=2pt,left=8pt,right=8pt,top=6pt,bottom=6pt,
+  fonttitle=\bfseries\small,title={#1}}
+% Key-takeaway box
+\newtcolorbox{keyidea}{colback=keybg,colframe=inkorange!80!black,
+  boxrule=0.5pt,arc=2pt,left=8pt,right=8pt,top=6pt,bottom=6pt,
+  fonttitle=\bfseries\small,title={Key idea}}
+% Algorithm box
+\newtcolorbox{algo}[1]{colback=white,colframe=black!45,
+  boxrule=0.5pt,arc=2pt,left=8pt,right=8pt,top=6pt,bottom=6pt,
+  fonttitle=\bfseries\small,coltitle=black,colbacktitle=black!8,title={#1}}
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[section]
+\theoremstyle{plain}
+\newtheorem{theorem}[definition]{Theorem}
+\newtheorem{proposition}[definition]{Proposition}
+
+% Notation
+\newcommand{\E}{\mathbb{E}}
+\renewcommand{\P}{\mathbb{P}}
+\newcommand{\Fbar}{\overline{F}}
+\newcommand{\dd}{\,\mathrm{d}}
+\DeclareMathOperator{\Exp}{Exp}
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[C]{\small\thepage}
+\fancyhead[R]{\small\itshape Ruin theory: a companion note}
+
+\title{\textbf{Will the Insurer Survive?}\\[4pt]
+\large Ruin theory, the Cramér--Lundberg bounds, reinsurance and dividends:\\
+a self-contained companion to the simulation project}
+\author{}
+\date{\vspace{-4.5ex}}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\begin{abstract}
+\noindent An insurance company collects a steady stream of premiums and pays out random claims. Even if premiums exceed expected claims, a bad run of claims can exhaust the company's capital. That event is called \emph{ruin}. This note explains the classical mathematical model of that process, the Cramér--Lundberg model. It derives the main results about the probability of ruin and describes how the accompanying code estimates ruin probabilities by simulation and checks them against those results. It then applies the same ideas to \emph{reinsurance}, the insurance that insurers buy for themselves. Finally, it turns to \emph{dividends}: how much of its surplus an insurer should pay to its shareholders. It derives the classical optimal answer and shows how a reinforcement-learning agent can learn it from simulated experience alone. No prior knowledge of insurance is assumed. The reader should be comfortable with expectations, the exponential distribution and moment generating functions.
+\end{abstract}
+
+{\small\tableofcontents}
+\clearpage
+
+% ===========================================================================
+\section{The problem in plain words}
+% ===========================================================================
+
+\begin{plain}{Insurance in one paragraph}
+A household pays an insurer a fixed fee, the \textbf{premium}, and in return the insurer pays for certain losses if they happen, such as a burst pipe or a car accident. Each such payment is a \textbf{claim}. An insurer sells thousands of policies, so it receives premiums almost continuously while claims arrive at random times and in random sizes. To absorb unlucky periods, the insurer holds money of its own, its \textbf{capital}. The capital plus all premiums received minus all claims paid is the \textbf{surplus}.
+\end{plain}
+
+Two forces act on the surplus. Premiums push it up steadily, and claims knock it down in sudden jumps. If premiums only matched expected claims, the surplus would wander up and down with no trend and would eventually fall below zero. Insurers therefore charge a little more than expected claims. This margin is the \textbf{safety loading}, and it gives the surplus an upward drift.
+
+Even with an upward drift, a long run of large claims can push the surplus below zero. This is \textbf{ruin}: the insurer can no longer pay its claims. The central question of this note is:
+
+\begin{center}
+\emph{Given starting capital $u$, what is the probability that the surplus ever falls below zero?}
+\end{center}
+
+This probability, written $\psi(u)$, matters to regulators, who require insurers to hold enough capital, to rating agencies, and to the insurer itself when it decides how much risk to keep and how much to pass on.
+
+\begin{plain}{Reinsurance}
+Insurers buy insurance too. A \textbf{reinsurer} takes over part of an insurer's claims in exchange for part of its premium. The insurer buying the cover is the \textbf{cedant}, because it \emph{cedes} (passes on) risk. How much to cede, and in what form, is a core decision for any insurer. Section~\ref{sec:reinsurance} studies it.
+\end{plain}
+
+% ===========================================================================
+\section{The Cramér--Lundberg model}
+% ===========================================================================
+
+\subsection{Ingredients}
+
+The model, introduced by Filip Lundberg (1903) and made rigorous by Harald Cramér (1930), makes four simplifying assumptions.
+
+\begin{enumerate}[label=\textbf{(A\arabic*)}]
+\item \textbf{Claims arrive at random, at a constant average rate.} The number of claims up to time $t$, written $N(t)$, is a Poisson process with rate $\lambda$. Equivalently, the waiting times between claims are independent $\Exp(\lambda)$ random variables. The process is memoryless: the chance of a claim in the next minute does not depend on how long ago the last one was.
+\item \textbf{Claim sizes are independent and identically distributed.} The sizes $X_1, X_2, \dots$ are i.i.d.\ positive random variables with distribution function $F$, survival function $\Fbar(x) = \P(X > x)$ and mean $\mu = \E[X]$. They are also independent of the arrival times.
+\item \textbf{Premiums arrive continuously at a constant rate} $c$ per unit of time.
+\item \textbf{Nothing else happens.} There is no investment income, no expenses and no inflation.
+\end{enumerate}
+
+\begin{definition}[Surplus process]
+With initial capital $u \ge 0$, the surplus at time $t$ is
+\begin{equation}\label{eq:surplus}
+U(t) = u + c\,t - \sum_{i=1}^{N(t)} X_i .
+\end{equation}
+The total claims $S(t) = \sum_{i=1}^{N(t)} X_i$ form a \emph{compound Poisson process}. Its expected value is $\E[S(t)] = \lambda \mu\, t$.
+\end{definition}
+
+The left panel of Figure~\ref{fig:paths} shows simulated paths of $U(t)$: straight upward lines (premiums) broken by downward jumps (claims).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig1_paths_and_horizon.png}
+\caption{\textbf{Left:} simulated surplus paths starting from $u = 5$. Red paths are ruined, with the time of ruin marked by $\times$. \textbf{Right:} the probability of ruin \emph{before} a horizon $T$, which rises towards the ultimate ruin probability $\psi(u)$ (dashed) as $T$ grows.}
+\label{fig:paths}
+\end{figure}
+
+\subsection{Pricing and the net profit condition}
+
+A natural way to set the premium rate is to charge expected claims plus a proportional margin:
+\begin{equation}\label{eq:premium}
+c = (1+\theta)\,\lambda\mu, \qquad \theta > 0 .
+\end{equation}
+The number $\theta$ is the \textbf{safety loading}. For example, $\theta = 0.2$ means premiums are 20\% above expected claims. This rule is called the \emph{expected value premium principle}.
+
+Why must $\theta$ be positive? By the law of large numbers, $S(t)/t \to \lambda\mu$, so
+\[
+\frac{U(t)}{t} \;\longrightarrow\; c - \lambda\mu \quad \text{almost surely.}
+\]
+If $c < \lambda\mu$, the surplus drifts to $-\infty$ and ruin is certain. If $c = \lambda\mu$, the surplus has no drift and oscillates; it is also ruined with probability one. Only when $c > \lambda\mu$, i.e.\ $\theta > 0$, does the insurer have a chance of surviving forever. This is the \textbf{net profit condition}, and we assume it from now on.
+
+\subsection{The probability of ruin}
+
+\begin{definition}[Ruin]
+The \emph{time of ruin} is $\tau(u) = \inf\{t \ge 0 : U(t) < 0\}$, with $\tau(u) = \infty$ if ruin never happens. The \emph{probability of (ultimate) ruin} is
+\[
+\psi(u) = \P\big(\tau(u) < \infty\big),
+\]
+and the \emph{finite-horizon} probability of ruin is $\psi(u, T) = \P\big(\tau(u) \le T\big)$.
+\end{definition}
+
+Two simple facts are worth noting.
+\begin{itemize}
+\item $\psi(u)$ decreases as $u$ increases: more capital means less chance of ruin.
+\item Ruin can only happen at the instant of a claim, because between claims the surplus only goes up. This makes simulation easy: we only need to check the surplus just after each claim.
+\end{itemize}
+
+It is often convenient to look at the process from the claims' side. Define the \emph{claims-minus-premiums} process
+\[
+Z(t) = S(t) - c\,t = u - U(t).
+\]
+Ruin with capital $u$ happens exactly when $Z$ climbs above $u$:
+\begin{equation}\label{eq:max}
+\psi(u) = \P\Big(\sup_{t \ge 0} Z(t) > u\Big).
+\end{equation}
+So ruin probabilities are tail probabilities of the \emph{largest-ever} excess of claims over premiums. Under the net profit condition $Z(t) \to -\infty$, so this maximum is finite.
+
+% ===========================================================================
+\section{Light-tailed claims: the Lundberg inequality}
+% ===========================================================================
+
+Closed-form expressions for $\psi(u)$ exist only in special cases. The classical theory instead gives a remarkably simple \emph{upper bound}, which holds whenever large claims are not too likely.
+
+\subsection{The adjustment coefficient}
+
+Recall that the moment generating function (MGF) of $X$ is $M_X(r) = \E[e^{rX}]$. We say the claims are \textbf{light-tailed} if $M_X(r) < \infty$ for some $r > 0$. This means the probability of a very large claim decays at least exponentially fast. Examples are exponential, gamma and any bounded distribution.
+
+\begin{definition}[Lundberg equation and adjustment coefficient]
+Define
+\begin{equation}\label{eq:h}
+h(r) = \lambda\big(M_X(r) - 1\big) - c\,r .
+\end{equation}
+The \textbf{adjustment coefficient} $R$ is the unique strictly positive solution of $h(r) = 0$, i.e.\ of the \textbf{Lundberg equation}
+\begin{equation}\label{eq:lundberg}
+\lambda\big(M_X(R) - 1\big) = c\,R .
+\end{equation}
+\end{definition}
+
+\paragraph{Why there is exactly one positive root.}
+\begin{itemize}
+\item $h(0) = 0$.
+\item $h'(0) = \lambda\mu - c < 0$ by the net profit condition, so $h$ starts by going down.
+\item $h''(r) = \lambda\,\E[X^2 e^{rX}] > 0$, so $h$ is strictly convex.
+\item For typical light-tailed laws, $h(r) \to \infty$ at the edge of the MGF's domain.
+\end{itemize}
+A convex function that starts at zero, dips below and then rises must cross zero exactly once more (Figure~\ref{fig:h}).
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[x=7.5cm,y=2.4cm,>=Stealth]
+  % Example: Exp(1) claims, lambda = 1, c = 2:  h(r) = r/(1-r) - 2r, root at r = 1/2
+  \draw[->,black!60] (0,0) -- (0.82,0) node[right,black] {$r$};
+  \draw[->,black!60] (0,-0.45) -- (0,1.15) node[above,black] {$h(r)$};
+  \draw[very thick,inkblue,domain=0:0.75,samples=120,smooth] plot (\x,{\x/(1-\x) - 2*\x});
+  \draw[dashed,black!50] (0,0) -- (0.32,-0.32) node[below right,black!70,font=\small] {slope $\lambda\mu - c < 0$};
+  \fill[inkorange] (0.5,0) circle (1.6pt);
+  \node[above left,font=\small] at (0.5,0) {$R$};
+  \node[font=\small,black!70] at (0.53,0.75) {convex};
+\end{tikzpicture}
+\caption{The function $h(r) = \lambda(M_X(r)-1) - cr$. It starts at zero with negative slope (the net profit condition) and is convex, so it has exactly one positive root, the adjustment coefficient $R$.}
+\label{fig:h}
+\end{figure}
+
+\paragraph{What $R$ measures.}
+Expanding $M_X(r) \approx 1 + r\mu + \tfrac12 r^2 \E[X^2]$ in~\eqref{eq:lundberg} and using $c = (1+\theta)\lambda\mu$ gives the rough guide
+\begin{equation}\label{eq:Rapprox}
+R \;\approx\; \frac{2\theta\mu}{\E[X^2]} \;=\; \frac{2\theta}{\mu\,(1 + \mathrm{CV}^2)},
+\end{equation}
+where $\mathrm{CV}$ is the coefficient of variation (standard deviation divided by mean) of a claim. This approximation overstates $R$ a little, but it shows how $R$ behaves:
+\begin{itemize}
+\item a larger safety margin $\theta$ gives a larger $R$;
+\item more variable claims (larger CV) give a smaller $R$.
+\end{itemize}
+As the next result shows, a larger $R$ means ruin becomes unlikely faster as capital grows.
+
+\subsection{The Lundberg inequality}
+
+\begin{theorem}[Lundberg's inequality]\label{thm:lundberg}
+If the adjustment coefficient $R$ exists, then for every $u \ge 0$,
+\[
+\psi(u) \;\le\; e^{-Ru}.
+\]
+\end{theorem}
+
+\begin{proof}
+We use a martingale. For a compound Poisson process, $\E[e^{rS(t)}] = \exp\{\lambda t (M_X(r) - 1)\}$, so
+\[
+\E\big[e^{-r(U(t) - u)}\big] = \E\big[e^{rS(t) - rct}\big] = e^{t\,h(r)} .
+\]
+At $r = R$ the right-hand side equals $1$. Because $U$ has independent, stationary increments, it follows that $M(t) = e^{-R\,U(t)}$ is a martingale. Apply the optional stopping theorem at the bounded time $\tau \wedge t$:
+\[
+e^{-Ru} = M(0) = \E\big[M(\tau\wedge t)\big] \;\ge\; \E\big[e^{-R\,U(\tau)} \,;\, \tau \le t\big] \;\ge\; \P(\tau \le t).
+\]
+The last step uses $U(\tau) < 0$ at ruin, so $e^{-R\,U(\tau)} > 1$. Letting $t \to \infty$ gives $\psi(u) \le e^{-Ru}$.
+\end{proof}
+
+The same argument, made exact, gives an identity that we will use twice:
+\begin{equation}\label{eq:identity}
+\psi(u) = \frac{e^{-Ru}}{\E\big[e^{-R\,U(\tau)} \,\big|\, \tau < \infty\big]} .
+\end{equation}
+The denominator depends on how far below zero the surplus lands at the moment of ruin, the \emph{deficit at ruin} $-U(\tau)$.
+
+\begin{keyidea}
+With light-tailed claims, the probability of ruin decays \emph{exponentially} in the starting capital. Each extra unit of capital multiplies the ruin probability by at most $e^{-R}$. The bound needs only a single number, $R$, which comes from a one-dimensional equation.
+\end{keyidea}
+
+\subsection{An exact answer for exponential claims}
+
+Suppose claims are exponential with mean $\mu = 1/\beta$. Then $M_X(r) = \beta/(\beta - r)$, and solving~\eqref{eq:lundberg} gives
+\[
+R = \beta - \frac{\lambda}{c} = \frac{\theta}{(1+\theta)\mu} .
+\]
+Because the exponential distribution is memoryless, the deficit at ruin is again $\Exp(\beta)$, whatever happened before. The denominator of~\eqref{eq:identity} is therefore $\E[e^{R\,\Exp(\beta)}] = \beta/(\beta - R) = 1+\theta$, and
+\begin{equation}\label{eq:exact}
+\psi(u) = \frac{1}{1+\theta}\, \exp\!\Big(-\frac{\theta}{(1+\theta)\mu}\,u\Big).
+\end{equation}
+This closed form is the benchmark used to validate the simulations. Note that $\psi(0) = 1/(1+\theta)$: an insurer with no capital at all survives with probability $\theta/(1+\theta)$, about 17\% when $\theta = 0.2$.
+
+\subsection{The Cramér--Lundberg approximation}
+
+For general light-tailed claims, Cramér showed that the Lundberg bound is correct up to a constant factor as $u \to \infty$:
+\begin{equation}\label{eq:cl}
+\psi(u) \;\sim\; C\,e^{-Ru}, \qquad C = \frac{c - \lambda\mu}{\lambda M_X'(R) - c} \in (0, 1).
+\end{equation}
+(Here $f(u) \sim g(u)$ means $f(u)/g(u) \to 1$.) The proof uses renewal theory; see \cite{AA}. In practice the approximation is excellent well before $u$ is large. In the simulations, $\psi(u)/e^{-Ru}$ is indistinguishable from $C$ once $u$ exceeds a few average claims (Figure~\ref{fig:light}, right). For exponential claims, \eqref{eq:cl} is exact with $C = 1/(1+\theta)$.
+
+\subsection{From ruin probabilities to capital}
+
+Regulators typically state solvency standards as tolerances, for example ``ruin with probability at most $\varepsilon = 0.5\%$'', i.e.\ one in two hundred. Setting the approximation~\eqref{eq:cl} equal to $\varepsilon$ and solving for $u$ gives the capital required:
+\[
+u_{\text{CL}} = \frac{\ln(C/\varepsilon)}{R}, \qquad\qquad u_{\text{Lundberg}} = \frac{\ln(1/\varepsilon)}{R} .
+\]
+Using the bound instead of the approximation overstates the capital needed by $\ln(1/C)/R$, a small safety margin. For example, with exponential claims and $\theta = 0.2$, the bound asks for 31.8 units of capital and the exact answer is 30.7.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig3_light_tails.png}
+\caption{Three claim distributions with the same mean and the same safety loading, but different variability. \textbf{Left:} simulated $\psi(u)$ (dots) and Lundberg bounds (dashed); the slopes match on a log scale. \textbf{Right:} the ratio $\psi(u)/e^{-Ru}$ settles at Cramér's constant $C$ almost immediately.}
+\label{fig:light}
+\end{figure}
+
+% ===========================================================================
+\section{Heavy-tailed claims: when Lundberg fails}
+% ===========================================================================
+
+\begin{plain}{Why heavy tails matter in insurance}
+Some lines of business produce occasional enormous claims: a hurricane, an industrial fire, a large liability lawsuit. For these, the probability of a claim larger than $x$ decays \emph{polynomially} in $x$ rather than exponentially. Claims ten times the average are then far more common than an exponential model would suggest.
+\end{plain}
+
+A standard example is the Pareto (Lomax) distribution with tail
+\[
+\Fbar(x) = \P(X > x) = \Big(\frac{s}{s + x}\Big)^{\alpha}, \qquad x \ge 0 ,
+\]
+with mean $\mu = s/(\alpha - 1)$ for $\alpha > 1$. For every $r > 0$, $e^{rx}$ eventually outgrows any power of $x$, so $M_X(r) = \infty$. The Lundberg equation has no solution, and there is no adjustment coefficient and no exponential bound.
+
+The relevant theory is that of \emph{subexponential} distributions. These are defined by $\P(X_1 + X_2 > x) \sim 2\,\P(X > x)$: a sum is large essentially only because \emph{one} of its terms is large. Embrechts and Veraverbeke \cite{EV} showed that, for such claims,
+\begin{equation}\label{eq:subexp}
+\psi(u) \;\sim\; \frac{1}{\theta\mu}\int_u^\infty \Fbar(x)\dd x \qquad (u \to \infty).
+\end{equation}
+For Pareto claims the right-hand side equals $\theta^{-1}\big(s/(s+u)\big)^{\alpha-1}$. The ruin probability decays like $u^{-(\alpha-1)}$, a power law, so doubling capital helps far less than with light tails.
+
+\begin{keyidea}
+Light-tailed ruin happens through an accumulation of many moderately bad claims. Heavy-tailed ruin happens through \emph{one} catastrophic claim. A model calibrated only to the average claim size can understate the risk enormously. In the project, Pareto claims with the same mean as an exponential model give a ruin probability about 280 times larger at $u = 50$ (Figure~\ref{fig:heavy}).
+\end{keyidea}
+
+The asymptotic~\eqref{eq:subexp} has the right shape but converges slowly. With $\alpha = 2.5$ it is still about 40\% too low at $u = 100$, because several moderately large claims together also push the process past $u$. This is one reason simulation is valuable even when an asymptotic formula exists.
+
+% ===========================================================================
+\section{Estimating ruin probabilities by simulation}
+% ===========================================================================
+
+The project uses three Monte Carlo estimators. Each produces the whole curve $u \mapsto \psi(u)$ from a single batch of simulated paths.
+
+\subsection{Method 1: simulating surplus paths}
+
+The most direct approach is to simulate the surplus and see whether it goes negative. Since ruin can only occur at claim instants, we only need the surplus just after each claim.
+
+\begin{algo}{Algorithm 1: finite-horizon path simulation}
+For each of $n$ independent paths:
+\begin{enumerate}[nosep]
+\item Set $t = 0$, $Z = 0$, $\text{max} = 0$.
+\item Draw a waiting time $W \sim \Exp(\lambda)$. If $t + W > T$, stop. Otherwise set $t \leftarrow t + W$.
+\item Draw a claim $X \sim F$ and update $Z \leftarrow Z + X - cW$, then $\text{max} \leftarrow \max(\text{max}, Z)$.
+\item Repeat from step 2.
+\end{enumerate}
+Estimate $\psi(u, T)$ by the fraction of paths with $\text{max} > u$. One run gives every $u$ at once.
+\end{algo}
+
+This mirrors how internal capital models work, and it naturally gives the \emph{finite-horizon} ruin probability. Regulators such as Solvency~II in Europe calibrate capital to a one-year horizon at the 99.5\% level. Its limitation is that it cannot see beyond $T$ (Figure~\ref{fig:paths}, right), and it handles rare events poorly, as explained next.
+
+\subsection{Method 2: the Pollaczek--Khinchine representation}
+
+Infinite-horizon ruin can be simulated exactly using the structure of the maximum in~\eqref{eq:max}. Follow $Z(t)$ and record each time it reaches a new all-time high (Figure~\ref{fig:ladder}). The amounts by which successive records exceed the previous record are the \textbf{ladder heights}.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[x=1.9cm,y=1.35cm,>=Stealth,font=\small]
+  \draw[->,black!60] (0,0) -- (6.9,0) node[right,black] {$t$};
+  \draw[->,black!60] (0,-1.0) -- (0,2.95) node[above,black] {$Z(t) = S(t) - ct$};
+  % threshold u
+  \draw[inkred,dashed] (0,2.0) -- (6.7,2.0) node[right] {$u$};
+  % record levels
+  \foreach \y in {0.7,1.5,2.4} \draw[black!25] (0,\y) -- (6.7,\y);
+  % path: slope -1 between claims, vertical jumps at claims
+  \draw[very thick,inkblue]
+    (0,0) -- (0.8,-0.8) -- (0.8,0.7)
+    -- (2.0,-0.5) -- (2.0,0.1)
+    -- (2.6,-0.5) -- (2.6,1.5)
+    -- (3.5,0.6) -- (3.5,1.0)
+    -- (4.5,0.0) -- (4.5,2.4)
+    -- (6.5,0.4);
+  % record markers
+  \foreach \p in {(0.8,0.7),(2.6,1.5),(4.5,2.4)} \fill[inkorange] \p circle (2.2pt);
+  % ladder height braces
+  \draw[decorate,decoration={brace,amplitude=4pt,mirror},black!70] (-0.08,0.0) -- (-0.08,0.7) ;
+  \node[left] at (-0.18,0.35) {$Y_1$};
+  \draw[decorate,decoration={brace,amplitude=4pt,mirror},black!70] (-0.08,0.7) -- (-0.08,1.5);
+  \node[left] at (-0.18,1.1) {$Y_2$};
+  \draw[decorate,decoration={brace,amplitude=4pt,mirror},black!70] (-0.08,1.5) -- (-0.08,2.4);
+  \node[left] at (-0.18,1.95) {$Y_3$};
+  \node[inkred,above right] at (4.5,2.4) {ruin: first record above $u$};
+\end{tikzpicture}
+\caption{The claims-minus-premiums process $Z(t)$ drifts down between claims and jumps up at each claim. Orange dots are new all-time highs (records). The all-time maximum is the sum of the ladder heights $Y_1 + Y_2 + Y_3 + \cdots$. Ruin with capital $u$ occurs at the first record above $u$.}
+\label{fig:ladder}
+\end{figure}
+
+Two classical facts make this useful \cite{AA}.
+\begin{enumerate}
+\item Each time a record is set, the process starts afresh (by the strong Markov property). From any record, the chance that another record is ever set is $\psi(0) = \lambda\mu/c = 1/(1+\theta)$, whatever the claim distribution. So the number of records $N$ is geometric: $\P(N = n) = (1-\rho)\rho^n$ with $\rho = 1/(1+\theta)$.
+\item The ladder heights are i.i.d.\ with the \textbf{integrated-tail} (or \emph{equilibrium}) density
+\[
+f_I(y) = \frac{\Fbar(y)}{\mu}, \qquad y \ge 0 .
+\]
+\end{enumerate}
+Hence the \textbf{Pollaczek--Khinchine formula}:
+\begin{equation}\label{eq:pk}
+\psi(u) = \P\big(Y_1 + Y_2 + \cdots + Y_N > u\big), \qquad N \sim \text{Geometric}(1-\rho),\quad Y_i \overset{\text{iid}}{\sim} f_I .
+\end{equation}
+Simulating~\eqref{eq:pk} is cheap and exact for the infinite horizon. It works for \emph{any} claim distribution, heavy-tailed ones included, provided we can sample from $f_I$:
+\begin{itemize}
+\item for exponential claims, $f_I$ is the same exponential;
+\item for Pareto$(\alpha, s)$ it is Pareto$(\alpha - 1, s)$;
+\item in general, $f_I$ is the law of $U\cdot\tilde X$, where $U$ is uniform on $(0,1)$ and $\tilde X$ has the size-biased density $x f(x)/\mu$.
+\end{itemize}
+
+\paragraph{The problem with rare events.}
+Methods 1 and 2 are both \emph{crude} Monte Carlo: they count how often ruin happens. With $n$ samples the standard error is $\sqrt{\psi(1-\psi)/n}$, so the \emph{relative} error is about
+\[
+\frac{1}{\sqrt{n\,\psi(u)}} .
+\]
+For a 10\% relative error at $\psi = 10^{-6}$, you need $10^{8}$ samples. Because $\psi(u)$ shrinks exponentially in $u$, the cost of crude simulation grows exponentially too (Figure~\ref{fig:expo}, right).
+
+\subsection{Method 3: importance sampling with the Lundberg change of measure}
+
+Importance sampling simulates under a different probability measure, $\mathbb{Q}$, in which the rare event is common, and then reweights each outcome by the likelihood ratio $\dd\P/\dd\mathbb{Q}$ to remove the bias. Siegmund \cite{Siegmund} found the ideal choice for ruin problems, which uses the adjustment coefficient itself.
+
+Under $\mathbb{Q}$:
+\begin{itemize}
+\item claims arrive at the faster rate $\lambda_Q = \lambda M_X(R)$;
+\item claim sizes have the \emph{exponentially tilted} (Esscher-transformed) density
+  \[
+  f_Q(x) = \frac{e^{Rx} f(x)}{M_X(R)},
+  \]
+  which favours larger claims.
+\end{itemize}
+
+\begin{proposition}
+Under $\mathbb{Q}$, ruin happens with probability one, and
+\[
+\psi(u) = \E_{\mathbb{Q}}\big[e^{-R\, Z(\tau)}\big],
+\]
+where $Z(\tau) > u$ is the claims-minus-premiums total at the moment of ruin.
+\end{proposition}
+
+\begin{proof}[Sketch]
+\emph{Ruin is certain.} The drift of $Z$ under $\mathbb{Q}$ is $\lambda M_X'(R) - c = h'(R)$. This is positive because $h$ is convex and crosses zero upwards at $R$. So $Z \to +\infty$ and every level $u$ is eventually crossed.
+
+\emph{The weight.} Each inter-claim waiting time $w$ and claim size $x$ contributes a likelihood-ratio factor
+\[
+\frac{\lambda e^{-\lambda w} f(x)}{\lambda_Q e^{-\lambda_Q w} f_Q(x)} = e^{\lambda(M_X(R)-1)w}\, e^{-Rx} = e^{-R(x - cw)},
+\]
+using the Lundberg equation $\lambda(M_X(R) - 1) = cR$. Multiplying the factors up to the ruin time gives $e^{-R\,Z(\tau)}$.
+\end{proof}
+
+\begin{algo}{Algorithm 2: importance sampling (Siegmund)}
+For each of $n$ paths: simulate $Z$ under $\mathbb{Q}$ until it exceeds $u$, and record the weight $e^{-R Z(\tau)}$. Estimate $\psi(u)$ by the average weight. Because the first passage over $u$ is the first record above $u$, one path gives a weight for every $u$ on a grid.
+\end{algo}
+
+Since $Z(\tau) > u$, every weight lies below $e^{-Ru}$. This proves the Lundberg inequality once more. It also keeps the variance small: the relative error stays bounded by about $\sqrt{1/C^2 - 1}/\sqrt{n}$, \emph{however small $\psi(u)$ is}. In the project, 20{,}000 importance-sampling paths achieve about 0.1\% relative error at $\psi = 10^{-6}$. Crude Monte Carlo with $10^6$ samples sees no ruins at all there (Figure~\ref{fig:expo}). The method's one requirement is that $R$ exists, i.e.\ light-tailed claims.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig2_exponential_benchmark.png}
+\caption{Exponential claims, where the exact answer~\eqref{eq:exact} is known. \textbf{Left:} both estimators agree with the closed form; the Lundberg bound lies just above it. \textbf{Right:} the relative error of crude Monte Carlo grows exponentially with $u$, while importance sampling keeps it constant.}
+\label{fig:expo}
+\end{figure}
+
+% ===========================================================================
+\section{Reinsurance}\label{sec:reinsurance}
+% ===========================================================================
+
+\subsection{Two kinds of treaty}
+
+A reinsurance \emph{treaty} specifies which part of each claim $X$ the reinsurer pays. The cedant keeps the rest, its \emph{retained} claim $Y$. The project studies the two most common forms.
+
+\begin{center}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabularx}{0.95\linewidth}{@{}l>{\raggedright\arraybackslash}X cc@{}}
+\toprule
+Treaty & In words & Cedant pays & Reinsurer pays \\
+\midrule
+Quota share & The reinsurer pays a fixed share $1-a$ of every claim. & $aX$ & $(1-a)X$ \\
+Excess of loss (XL) & The reinsurer pays the part of each claim above a \emph{retention} $M$. & $\min(X, M)$ & $(X - M)^+$ \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Pricing and the cedant's net position}
+
+The reinsurer also charges expected claims plus a margin, with its own loading $\xi$. Reinsurance usually costs more than the cedant's own loading, so $\xi > \theta$; otherwise ceding everything would be free profit. The cedant's \emph{net} premium rate is what remains after paying the reinsurer:
+\[
+c_{\text{net}} = (1+\theta)\lambda\mu \;-\; (1+\xi)\,\lambda\,\E[X - Y].
+\]
+The cedant's net position is again a Cramér--Lundberg model, with claims $Y$ and premium rate $c_{\text{net}}$. So every tool above applies to it: it has its own adjustment coefficient $R_{\text{net}}$, its own Lundberg bound, and its own simulations. The tilted law needed for importance sampling also has a simple form for both treaties.
+
+\begin{plain}{The trade-off}
+Reinsurance makes the retained claims less risky, which raises $R$. But the reinsurer's margin eats into profit, which lowers $R$. Cede too little and you keep too much risk; cede too much and your own margin disappears (the net profit condition can even fail). Somewhere in between is the retention that maximises $R$, and hence minimises long-run ruin.
+\end{plain}
+
+\paragraph{A worked example.}
+Take exponential claims with mean $1$, $\lambda = 1$, $\theta = 0.2$ and $\xi = 0.3$. Under quota share with retained share $a$, the retained claim $aX$ has MGF $1/(1-ar)$ and the net premium is $c_a = 1.2 - 1.3(1-a)$. The Lundberg equation solves in closed form:
+\[
+R(a) = \frac{1}{a} - \frac{1}{c_a}, \qquad \text{maximised at } a^* = \frac{\xi - \theta}{(1+\xi) - \sqrt{1+\xi}} \approx 0.626 .
+\]
+Keeping about 63\% of every claim raises $R$ from $0.167$ to $0.197$.
+
+\subsection{Excess of loss is the most efficient treaty}
+
+The project's headline reinsurance result (Figure~\ref{fig:reins}) is that \emph{for every level of reinsurance spending, excess of loss achieves a larger adjustment coefficient than quota share.} This is an instance of a general theorem \cite{Hesselager}.
+
+\begin{theorem}[Hesselager]
+Under expected-value pricing, among all treaties with the same reinsurance premium, excess of loss maximises the cedant's adjustment coefficient.
+\end{theorem}
+
+\paragraph{Why.}
+A fixed premium means a fixed expected retained claim $\E[Y]$. The Lundberg equation depends on the retained claims only through $\E[e^{rY}]$, and a smaller value gives a larger root $R$. Among all retained claims $0 \le Y \le X$ with the same mean, capping at a fixed level, $Y = \min(X, M)$, removes the \emph{most variable} part of the risk. It therefore minimises $\E[g(Y)]$ for every convex function $g$, including $g(y) = e^{ry}$. Quota share, by contrast, pays the reinsurer's margin on small claims that never threatened solvency.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig5_reinsurance.png}
+\caption{\textbf{Left:} adjustment coefficient against the reinsurance premium paid, for quota share and excess of loss. Dots mark the optimal retentions; XL dominates at every spend. \textbf{Right:} simulated ruin probabilities (markers) and Lundberg bounds (dashed) for the gross position and the two optimal treaties.}
+\label{fig:reins}
+\end{figure}
+
+\paragraph{Reinsurance and heavy tails.}
+Excess of loss is even more valuable when claims are heavy-tailed. Capping each claim at $M$ makes the retained claims bounded, so their MGF is finite again. The cedant's \emph{net} position therefore has an adjustment coefficient and an exponential Lundberg bound, even though the gross position has neither. In the project, an XL treaty above $M = 5$ costs 12\% of premium and reduces the ruin probability at $u = 50$ about seventy-fold, restoring exponential decay (Figure~\ref{fig:heavy}). In the language of ruin theory, this is why insurers buy catastrophe and large-loss cover.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{fig4_heavy_tails.png}
+\caption{Pareto claims ($\alpha = 2.5$): ruin decays polynomially (blue dots), far above an exponential model with the same mean (orange). After an excess-of-loss treaty, the net position (green) again decays exponentially and obeys its own Lundberg bound.}
+\label{fig:heavy}
+\end{figure}
+
+\paragraph{A caveat.}
+Maximising $R$ is not the same as maximising value. At the $R$-optimal XL retention in the example, the cedant's net loading falls from 20\% to 12\%. A real insurer balances expected profit against the capital it must hold, for example by maximising the return on the capital needed for a one-in-two-hundred standard.
+
+% ===========================================================================
+\section{Optimal dividends}\label{sec:dividends}
+% ===========================================================================
+
+\begin{plain}{Dividends in one paragraph}
+An insurer is owned by shareholders, who expect to be paid \textbf{dividends} out of the surplus. Every unit paid out is a unit that can no longer absorb claims. Pay too much too early, and the insurer is more likely to be ruined, which ends all future dividends. Pay too little, and shareholders wait for money they value less the longer it is delayed. The question is how to balance the two.
+\end{plain}
+
+So far, ruin was something to minimise. With dividends it becomes a cost to be traded off against a reward. This problem goes back to de Finetti \cite{deFinetti}.
+
+\subsection{The problem}
+
+A \emph{dividend strategy} decides, based on the surplus so far, how much to pay out and when. Write $D(t)$ for the total dividends paid up to time $t$. The surplus becomes $U(t) = u + ct - S(t) - D(t)$, and ruin $\tau$ is defined as before. Shareholders discount future money at rate $\delta > 0$: one unit paid at time $t$ is worth $e^{-\delta t}$ today. The goal is to maximise the \textbf{expected present value of dividends paid before ruin},
+\begin{equation}\label{eq:divvalue}
+V(x) \;=\; \sup_{\text{strategies}}\; \E\Big[\int_0^{\tau} e^{-\delta t} \dd D(t)\Big], \qquad x = \text{initial surplus}.
+\end{equation}
+
+\begin{definition}[Barrier strategy]
+The \emph{barrier strategy at level $b$} pays nothing while the surplus is below $b$. Any surplus above $b$ is paid out at once. Once the surplus reaches $b$, every premium is paid out as it arrives (at rate $c$), so the surplus never rises above $b$.
+\end{definition}
+
+\begin{theorem}[Gerber, 1969]
+For exponential claims, the optimal strategy is a barrier strategy at a level $b^* \ge 0$ given in closed form below.
+\end{theorem}
+
+\subsection{The value of a barrier strategy}
+
+Fix a barrier $b$ and let $V(x;b)$ be its value for $0 \le x \le b$. Consider a short time $\dd t$ starting from $x < b$. With probability about $1 - \lambda \dd t$ no claim arrives: the surplus moves to $x + c\dd t$ and the future is discounted by $e^{-\delta\dd t}$. With probability $\lambda\dd t$ a claim $Y$ arrives: the surplus drops to $x - Y$, or the insurer is ruined (value $0$) if $Y > x$. No dividends are paid below the barrier. Letting $\dd t \to 0$ gives the \textbf{integro-differential equation}
+\begin{equation}\label{eq:ide}
+c\,V'(x) - (\lambda + \delta)\,V(x) + \lambda \int_0^x V(x - y)\, f(y)\dd y = 0, \qquad 0 \le x < b .
+\end{equation}
+
+For exponential claims, $f(y) = \beta e^{-\beta y}$ with $\beta = 1/\mu$, the integral can be removed. Differentiate~\eqref{eq:ide}, add $\beta$ times~\eqref{eq:ide}, and the integral terms cancel. What is left is a second-order linear ODE:
+\[
+c\,V''(x) + (c\beta - \lambda - \delta)\,V'(x) - \delta\beta\, V(x) = 0 .
+\]
+Its solutions are combinations of $e^{r_1 x}$ and $e^{r_2 x}$, where $r_1 > 0 > r_2$ are the roots of the characteristic equation
+\begin{equation}\label{eq:char}
+c\,r^2 + (c\beta - \lambda - \delta)\,r - \delta\beta = 0 .
+\end{equation}
+Equation~\eqref{eq:ide} at $x = 0$ fixes the ratio of the two coefficients, which gives $V(x;b) = A\,g(x)$ with
+\[
+g(x) = (r_1 + \beta)\,e^{r_1 x} - (r_2 + \beta)\,e^{r_2 x}.
+\]
+The constant $A$ comes from the barrier. At $x = b$ every extra unit of surplus is paid straight out, so it is worth exactly one unit: $V'(b;b) = 1$. Hence $A = 1/g'(b)$ and
+\begin{equation}\label{eq:barriervalue}
+V(x;b) = \frac{g(x)}{g'(b)} \quad (0 \le x \le b), \qquad V(x;b) = (x - b) + V(b;b) \quad (x > b).
+\end{equation}
+
+\subsection{The optimal barrier}
+
+The barrier $b$ affects $V(x;b)$ only through the factor $1/g'(b)$. So the best barrier, \emph{for every starting surplus at once}, is the one that minimises $g'(b)$. Setting $g''(b^*) = 0$ gives
+\begin{equation}\label{eq:bstar}
+b^* = \frac{1}{r_1 - r_2}\,\ln\!\left(\frac{r_2^2\,(r_2 + \beta)}{r_1^2\,(r_1 + \beta)}\right),
+\end{equation}
+or $b^* = 0$ if this is negative, in which case paying everything out immediately is optimal. At the optimum two conditions hold together:
+\[
+V'(b^*) = 1 \qquad\text{and}\qquad V''(b^*) = 0 .
+\]
+This is called \textbf{smooth fit}. In words: at $b^*$ the insurer is exactly indifferent between paying out one more unit and keeping it.
+
+\paragraph{Parameters used in the project.}
+$\lambda = 1$, $\mu = 1$, $c = 2$ (a loading of $\theta = 100\%$) and $\delta = 0.1$. Then $b^* = 4.21$ and $V(0) = 3.65$. A simulation of the barrier strategy agrees with~\eqref{eq:barriervalue} to within two standard errors at every surplus level tested. The large loading is deliberate: it makes the dividend decision matter. Paying everything out at once ($b = 0$) would lose half the value. With the 20\% loading of earlier sections, the value hardly depends on the strategy, and the learning experiment below would have nothing to learn.
+
+\begin{keyidea}
+Smooth fit means the value is \emph{flat} near the optimal barrier. Moving the barrier by $0.5$ either way costs under $1\%$ of value; moving it by $1$ costs 2--3\%. The exact barrier is therefore hard to pin down from noisy data, but cheap to get slightly wrong. A learning algorithm should be judged by the value it loses, not by how close its barrier is to $b^*$.
+\end{keyidea}
+
+\subsection{From continuous time to a decision problem}
+
+To apply dynamic programming and reinforcement learning, the problem is turned into a \textbf{Markov decision process} (MDP). An MDP has states, actions, rewards and random transitions, and its goal is to maximise expected discounted reward. Time is cut into short periods of length $\Delta t$, and surplus is measured on a grid of step $h$, with $\Delta t = h/c$ so that one period's premium is exactly one grid step.
+
+\begin{algo}{The dividend MDP}
+Each period:
+\begin{enumerate}[nosep]
+\item The insurer earns one unit of premium, $h$.
+\item It chooses an action: \textbf{keep} the premium ($a = 0$), or \textbf{pay} it out as a dividend ($a = 1$, reward $h$).
+\item The period's claims arrive: a Poisson($\lambda\Delta t$) number of exponential claims, rounded up to the grid.
+\item If the surplus is now negative the insurer is ruined, and no more rewards follow.
+\end{enumerate}
+State: the surplus $x$ on the grid. Discount factor per period: $\gamma = e^{-\delta\Delta t}$.
+\end{algo}
+
+Why only two actions? Starting from any surplus up to $b^*$, Gerber's optimal strategy does exactly this: it keeps premiums until the surplus reaches $b^*$, then pays them out as they arrive. So the best policy of the MDP is a threshold, and as $h \to 0$ it approaches Gerber's barrier strategy.
+
+\paragraph{The Bellman equation.}
+Let $Q(x, a)$ be the value of taking action $a$ in state $x$ and acting optimally afterwards, and let $V(x) = \max_a Q(x,a)$. Then
+\begin{align*}
+Q(x, \text{keep}) &= \phantom{h\,+\,} \gamma\, \E\big[V(\text{next state}) \,\big|\, \text{surplus } x \text{ kept}\big],\\
+Q(x, \text{pay})  &= h + \gamma\, \E\big[V(\text{next state}) \,\big|\, \text{surplus } x - h \text{ kept}\big],
+\end{align*}
+with $V = 0$ after ruin. \textbf{Value iteration} starts from $V \equiv 0$ and applies these equations repeatedly until nothing changes. It converges because each round shrinks errors by a factor $\gamma < 1$. This needs the transition probabilities, which we know exactly for this model, so DP gives the exact optimum of the MDP.
+
+\paragraph{DP converges to Gerber.}
+The DP optimum is always a barrier policy, and as the grid is refined it converges to the continuous-time answer:
+
+\begin{center}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Grid step $h$ & 0.5 & 0.4 & 0.25 & 0.2 & 0.1 & 0.05 & 0.025 \\
+\midrule
+DP barrier & 3.50 & 3.60 & 4.00 & 4.00 & 4.10 & 4.15 & 4.175 \\
+Largest gap to $V(x;b^*)$ on $[0,b^*]$ & 19.0\% & 16.0\% & 10.7\% & 8.7\% & 4.5\% & 2.3\% & 1.2\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent The gap shrinks roughly in proportion to $h$. Most of it comes from rounding claims \emph{up} to the grid, which makes the discrete insurer slightly worse off.
+
+\subsection{Learning the policy: Q-learning}
+
+\textbf{Q-learning} \cite{Watkins} estimates the same table $Q(x,a)$ without knowing any transition probabilities. It only observes simulated periods: state, action, reward, next state. It is the situation of an agent running the insurer and learning from what happens. After each period it moves the current estimate a small step towards a one-step target:
+\[
+Q(x, a) \;\leftarrow\; Q(x,a) + \alpha\,\Big[\underbrace{r + \gamma\,\max_{a'} Q(x', a')}_{\text{target}} - Q(x,a)\Big],
+\]
+where $x'$ is the next state and the target is just $r$ if the insurer was ruined.
+
+\begin{algo}{Algorithm 3: tabular Q-learning for dividends}
+Start with $Q \equiv 0$. Repeat for 10 million periods:
+\begin{enumerate}[nosep]
+\item \textbf{Choose:} with probability $\varepsilon$ a random action (explore), otherwise the action with the larger $Q(x, \cdot)$ (exploit). $\varepsilon$ falls linearly from 1 to 0.05 over training.
+\item \textbf{Act:} collect the reward and simulate the period to get $x'$.
+\item \textbf{Update} $Q(x,a)$ as above, with step size $\alpha = 1/n(x,a)^{0.6}$, where $n(x,a)$ counts the visits to $(x,a)$.
+\item \textbf{Continue} from $x'$, or after ruin (or 50 periods) restart from a uniformly random surplus.
+\end{enumerate}
+The learned policy is: keep where $Q(x,\text{keep}) > Q(x,\text{pay})$, otherwise pay.
+\end{algo}
+
+The random restarts (``exploring starts'') ensure that every surplus level is visited, not just those a good policy would reach. The step size shrinks with the number of visits, so the estimates settle down. It shrinks slowly enough, though, for later data to correct early mistakes.
+
+\paragraph{Results.}
+On a grid with $h = 0.2$ (36 states), five independent training runs gave:
+
+\begin{center}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}lc@{}}
+\toprule
+Learned barrier (exact DP: 4.0) & 3.8 -- 4.8 \\
+Runs that keep every premium below the DP barrier & 5 of 5 \\
+Average value lost, over starting surplus levels & 0.1\% -- 1.4\% \\
+Largest value lost at any starting level & 0.5\% -- 2.6\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent The value lost (the \emph{regret}) is computed exactly: the learned policy is fixed and its value obtained by solving the linear equations $V = r + \gamma P V$.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig6_dividend_policy.png}
+\caption{\textbf{Left:} how much better keeping is than paying, by surplus level, exactly (black) and as learned (orange); the policy keeps where this is positive. Below the barrier the learner agrees with the exact answer. Above it the two actions are almost equally good, so the learned values are noisy. \textbf{Right:} Gerber's formula, the exact grid optimum, the value of the learned policy, and a direct simulation of the barrier strategy.}
+\label{fig:divpolicy}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fig7_dividend_learning.png}
+\caption{\textbf{Left:} average value lost by the learned policy during training, one line per run. \textbf{Right:} the exact DP barrier approaches Gerber's $b^*$ as the grid is refined.}
+\label{fig:divlearning}
+\end{figure}
+
+\subsection{What makes the learning problem hard}
+
+Building the learner exposed four difficulties, each with a clear mathematical cause.
+
+\begin{enumerate}
+\item \textbf{Small stakes per decision.} With short periods, keeping a premium for one more period changes its value by only one period's discounting. The difference between the two actions, $Q(x,\text{keep}) - Q(x,\text{pay})$, is then smaller than the noise in the learned values. In general this difference shrinks in proportion to the period length, so Q-values collapse together as decisions become more frequent \cite{Tallec}. An earlier version that allowed any dividend amount in each short period failed for exactly this reason. Two actions per period give the learner far more data per decision.
+\item \textbf{One mistake acts as a barrier.} With these two actions, the \emph{lowest} surplus at which the policy pays is an effective barrier: once the surplus reaches it, every premium is paid straight out. A single wrong ``pay'' well below $b^*$ is therefore expensive. One stray ``pay'' at $x = 1.6$, with every other decision optimal, loses 8\% of value on average. This is why the learning curve in Figure~\ref{fig:divlearning} jumps before it settles.
+\item \textbf{Step sizes and starting values interact.} All Q-values start at zero. ``Pay'' earns its reward at once, while ``keep'' is rewarded only through future values, which take time to propagate. If the step size shrinks too quickly (for example $\alpha = 1/n^{0.8}$), the learner locks in this early bias towards paying and never recovers.
+\item \textbf{Model-free learning needs a lot of data.} Ten million periods of $0.1$ years is a million years of experience. Reinforcement learning of this kind needs a simulator. It cannot replace a model of the business; it can only search for good decisions within one.
+\end{enumerate}
+
+\paragraph{Why learn at all, if the answer is known?}
+For exponential claims, the learner reproduces a known result; that is what makes it testable. For other claim distributions there is no closed form, and the optimal strategy need not even be a barrier: for some (for example Erlang-2 claims) it is a \emph{band} strategy \cite{AzcueMuler}. The DP and Q-learning machinery carries over unchanged to such cases. Q-learning also applies when the claim distribution is unknown but can be simulated.
+
+% ===========================================================================
+\section{Limitations of the model}
+% ===========================================================================
+
+The Cramér--Lundberg model is a starting point, not a production capital model. Its main simplifications are:
+\begin{itemize}
+\item \textbf{Independence.} Real claims cluster: a storm generates many correlated claims at once. Clustering can be modelled with mixed or Cox (doubly stochastic) Poisson processes.
+\item \textbf{Constant rates.} Business volume, inflation and pricing all change over time.
+\item \textbf{No investment income or expenses.} Investment returns can substantially reduce ruin probabilities; expenses increase them.
+\item \textbf{Known parameters.} In practice $\lambda$, $\theta$ and especially the tail of $F$ are estimated from limited data. Tail uncertainty often dominates every other source of error.
+\item \textbf{Ultimate vs.\ one-year ruin.} Regulatory capital is usually set on a one-year horizon. The finite-horizon probability $\psi(u, T)$ connects the two (Figure~\ref{fig:paths}).
+\item \textbf{Dividends in isolation.} The dividend problem ignores regulatory capital requirements, which in practice forbid paying out surplus below a minimum level.
+\end{itemize}
+
+% ===========================================================================
+\section*{Summary}
+% ===========================================================================
+\addcontentsline{toc}{section}{Summary}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Question & Answer from the theory and the simulations \\
+\midrule
+How does ruin depend on capital? & Exponentially, $\psi(u) \approx C e^{-Ru}$, for light-tailed claims; polynomially for heavy-tailed claims. \\
+How good is Lundberg's bound? & Correct exponent; off only by the factor $C$ (about 0.8 here), i.e.\ 3--4\% extra capital. \\
+What drives $R$? & The safety loading (up) and claim variability (down): $R \approx 2\theta\mu/\E[X^2]$. \\
+How to simulate rare ruin? & Importance sampling under the Lundberg change of measure: constant relative error at any level of rarity. \\
+Which reinsurance is best? & Excess of loss, for any budget; it also restores exponential decay for heavy-tailed portfolios. \\
+How should dividends be paid? & With exponential claims, by a barrier: keep everything below $b^*$, pay out everything above it. Q-learning recovers this policy from simulation alone, losing at most 1.4\% of value on average. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+% ===========================================================================
+\appendix
+\section{Notation}
+% ===========================================================================
+
+\begin{center}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Symbol & Meaning \\
+\midrule
+$u$ & initial capital \\
+$\lambda$ & claim arrival rate \\
+$X, F, \Fbar, \mu$ & claim size, its distribution function, survival function and mean \\
+$c$ & premium rate \\
+$\theta$ & safety loading of the insurer, $c = (1+\theta)\lambda\mu$ \\
+$\xi$ & safety loading of the reinsurer \\
+$U(t)$ & surplus at time $t$ \\
+$Z(t)$ & claims minus premiums, $u - U(t)$ \\
+$\tau$ & time of ruin \\
+$\psi(u),\ \psi(u,T)$ & probability of ultimate / finite-horizon ruin \\
+$M_X(r)$ & moment generating function $\E[e^{rX}]$ \\
+$R$ & adjustment coefficient (positive root of the Lundberg equation) \\
+$C$ & Cramér's constant in $\psi(u) \sim Ce^{-Ru}$ \\
+$f_I$ & integrated-tail (ladder height) density, $\Fbar(y)/\mu$ \\
+$a,\ M$ & quota-share retained fraction; excess-of-loss retention \\
+$\delta$ & discount rate for dividends \\
+$V(x),\ b^*$ & value of the dividend problem; optimal dividend barrier \\
+$h,\ \Delta t,\ \gamma$ & grid step, period length $h/c$, discount factor $e^{-\delta\Delta t}$ per period \\
+$Q(x,a)$ & value of action $a$ (keep or pay) in state $x$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent In the project's numerical work, units are chosen so that $\lambda = 1$ and $\mu = 1$. Time is measured in expected claims and money in average claims, so $u = 20$ means capital equal to twenty average claims.
+
+% ===========================================================================
+\begin{thebibliography}{99}
+\bibitem{AA} S.~Asmussen and H.~Albrecher. \emph{Ruin Probabilities}, 2nd ed. World Scientific, 2010.
+\bibitem{AzcueMuler} P.~Azcue and N.~Muler. Optimal reinsurance and dividend distribution policies in the Cramér--Lundberg model. \emph{Mathematical Finance}, 15(2), 2005.
+\bibitem{deFinetti} B.~de Finetti. Su un'impostazione alternativa della teoria collettiva del rischio. \emph{Transactions of the XV International Congress of Actuaries}, 1957.
+\bibitem{EV} P.~Embrechts and N.~Veraverbeke. Estimates for the probability of ruin with special emphasis on the possibility of large claims. \emph{Insurance: Mathematics and Economics}, 1(1):55--72, 1982.
+\bibitem{EKM} P.~Embrechts, C.~Klüppelberg and T.~Mikosch. \emph{Modelling Extremal Events for Insurance and Finance}. Springer, 1997.
+\bibitem{Gerber} H.~U.~Gerber. Entscheidungskriterien für den zusammengesetzten Poisson-Prozess. \emph{Mitteilungen der Vereinigung Schweizerischer Versicherungsmathematiker}, 69, 1969.
+\bibitem{Hesselager} O.~Hesselager. Some results on optimal reinsurance in terms of the adjustment coefficient. \emph{Scandinavian Actuarial Journal}, 1990.
+\bibitem{Siegmund} D.~Siegmund. Importance sampling in the Monte Carlo study of sequential tests. \emph{Annals of Statistics}, 4(4):673--684, 1976.
+\bibitem{Tallec} C.~Tallec, L.~Blier and Y.~Ollivier. Making deep Q-learning methods robust to time discretization. \emph{Proceedings of ICML}, 2019.
+\bibitem{Waters} H.~R.~Waters. Some mathematical aspects of reinsurance. \emph{Insurance: Mathematics and Economics}, 2(1):17--26, 1983.
+\bibitem{Watkins} C.~J.~C.~H.~Watkins and P.~Dayan. Q-learning. \emph{Machine Learning}, 8:279--292, 1992.
+\end{thebibliography}
+
+\end{document}
