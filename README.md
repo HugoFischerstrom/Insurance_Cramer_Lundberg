@@ -6,8 +6,6 @@ How much capital does an insurer need so that it is very unlikely ever to go ban
 
 Everything is implemented from scratch in NumPy/SciPy and checked against closed-form results by a test suite.
 
-**New to insurance?** [docs/theory.pdf](docs/theory.pdf) is a self-contained 22-page note that explains the insurance ideas from scratch and derives the theory behind every result here, including the dividends part.
-
 ## The model
 
 The insurer's surplus is
